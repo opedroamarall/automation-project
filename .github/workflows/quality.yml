@@ -25,7 +25,7 @@ jobs:
     timeout-minutes: 60
 
     env:
-      CI: true
+      CI: "true"
       BASE_URL: ${{ vars.BASE_URL }}
       TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
 
@@ -45,74 +45,226 @@ jobs:
       - name: Instalar Chromium e dependências
         run: npx playwright install --with-deps chromium
 
+      # VALIDAÇÕES
+
+      - name: Validar variáveis de ambiente
+        shell: bash
+        run: |
+          if [ -z "$BASE_URL" ]; then
+            echo "A variável BASE_URL não foi configurada."
+            exit 1
+          fi
+
+          if [ -z "$TEST_USER_PASSWORD" ]; then
+            echo "O secret TEST_USER_PASSWORD não foi configurado."
+            exit 1
+          fi
+
+          echo "BASE_URL configurada: $BASE_URL"
+          echo "TEST_USER_PASSWORD configurada com sucesso."
+
       - name: Validar TypeScript
         run: npm run typecheck
 
-      - name: Validar features e steps
+      - name: Validar features e step definitions
         run: npm run test:bdd:dry
+
+      # DIAGNÓSTICO DO SITE
+
+      - name: Diagnosticar acesso ao Automation Exercise
+        id: http-diagnostic
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p diagnostics
+
+          echo "=========================================="
+          echo "TESTANDO PÁGINA INICIAL"
+          echo "=========================================="
+
+          curl \
+            --location \
+            --max-time 30 \
+            --silent \
+            --show-error \
+            --output diagnostics/home-response.html \
+            --write-out \
+            "HTTP: %{http_code}\nContent-Type: %{content_type}\nURL final: %{url_effective}\n" \
+            "$BASE_URL"
+
+          echo ""
+          echo "=========================================="
+          echo "TESTANDO API PRODUCTS LIST"
+          echo "=========================================="
+
+          curl \
+            --location \
+            --max-time 30 \
+            --silent \
+            --show-error \
+            --output diagnostics/api-products-response.txt \
+            --write-out \
+            "HTTP: %{http_code}\nContent-Type: %{content_type}\nURL final: %{url_effective}\n" \
+            "$BASE_URL/api/productsList"
+
+          echo ""
+          echo "=========================================="
+          echo "INÍCIO DA RESPOSTA DA API"
+          echo "=========================================="
+
+          head -c 500 diagnostics/api-products-response.txt || true
+
+          echo ""
+
+      # TESTES DE API
 
       - name: Executar testes de API
         id: api-tests
         continue-on-error: true
         run: npm run test:api
 
+      # TESTES WEB BDD
+      # Não executa o cenário proposital @evidence
+
       - name: Executar testes Web BDD
         id: bdd-tests
         continue-on-error: true
-        run: npm run test:bdd
+        shell: bash
+        run: |
+          npx cucumber-js \
+            --tags "not @evidence"
+
+      - name: Preservar relatório BDD funcional
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "cucumber-report.html" ]; then
+            cp cucumber-report.html cucumber-report-functional.html
+          fi
+
+      # CENÁRIO PROPOSITAL DE EVIDÊNCIA
+      # Esse cenário deve falhar.
+
+      - name: Executar cenário de evidência proposital
+        id: evidence-test
+        continue-on-error: true
+        shell: bash
+        run: |
+          npx cucumber-js \
+            --tags "@evidence"
+
+      - name: Preservar relatório da evidência
+        if: always()
+        shell: bash
+        run: |
+          if [ -f "cucumber-report.html" ]; then
+            cp cucumber-report.html cucumber-report-evidence.html
+          fi
+
+      # UPLOAD DOS RELATÓRIOS
 
       - name: Upload do relatório da API
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-api-report-${{ github.run_number }}
           path: playwright-report/
           retention-days: 30
           if-no-files-found: warn
 
-      - name: Upload do relatório Cucumber
+      - name: Upload do relatório BDD funcional
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
-          name: cucumber-report-${{ github.run_number }}
-          path: cucumber-report.html
+          name: cucumber-functional-report-${{ github.run_number }}
+          path: cucumber-report-functional.html
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload do relatório de evidência
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cucumber-evidence-report-${{ github.run_number }}
+          path: cucumber-report-evidence.html
           retention-days: 30
           if-no-files-found: warn
 
       - name: Upload das evidências
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v7
         with:
           name: test-evidence-${{ github.run_number }}
           path: |
             test-results/
-            screenshots/
-            videos/
           retention-days: 30
           if-no-files-found: warn
 
-      - name: Resumo da execução
+      - name: Upload do diagnóstico HTTP
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: http-diagnostics-${{ github.run_number }}
+          path: diagnostics/
+          retention-days: 30
+          if-no-files-found: warn
+
+      # RESUMO DA ACTION
+
+      - name: Gerar resumo da execução
         if: always()
         shell: bash
         run: |
-          echo "## Resultado da automação" >> "$GITHUB_STEP_SUMMARY"
+          echo "# Resultado da automação" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
+
           echo "| Suíte | Resultado |" >> "$GITHUB_STEP_SUMMARY"
           echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
           echo "| API | ${{ steps.api-tests.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
-          echo "| Web BDD | ${{ steps.bdd-tests.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Web BDD funcional | ${{ steps.bdd-tests.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Evidência proposital | ${{ steps.evidence-test.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Diagnóstico HTTP | ${{ steps.http-diagnostic.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
 
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Observação" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "O cenário com a tag \`@evidence\` deve terminar com falha, pois existe para validar a captura automática de screenshot e vídeo." >> "$GITHUB_STEP_SUMMARY"
+
+      # RESULTADO FINAL
       - name: Validar resultado final
         if: always()
         shell: bash
         run: |
           echo "Resultado da API: ${{ steps.api-tests.outcome }}"
-          echo "Resultado do BDD: ${{ steps.bdd-tests.outcome }}"
+          echo "Resultado do BDD funcional: ${{ steps.bdd-tests.outcome }}"
+          echo "Resultado da evidência: ${{ steps.evidence-test.outcome }}"
 
-          if [ "${{ steps.api-tests.outcome }}" != "success" ] || \
-             [ "${{ steps.bdd-tests.outcome }}" != "success" ]; then
-            echo "Uma ou mais suítes terminaram com falha."
+          SUITES_FAILED=false
+
+          if [ "${{ steps.api-tests.outcome }}" != "success" ]; then
+            echo "A suíte de API apresentou falhas."
+            SUITES_FAILED=true
+          fi
+
+          if [ "${{ steps.bdd-tests.outcome }}" != "success" ]; then
+            echo "A suíte Web BDD apresentou falhas."
+            SUITES_FAILED=true
+          fi
+
+          if [ "${{ steps.evidence-test.outcome }}" != "failure" ]; then
+            echo "O cenário @evidence deveria falhar propositalmente."
+            SUITES_FAILED=true
+          else
+            echo "O cenário @evidence falhou conforme esperado."
+          fi
+
+          if [ "$SUITES_FAILED" = true ]; then
+            echo ""
+            echo "Uma ou mais validações não produziram o resultado esperado."
+            echo "Consulte os relatórios e o artifact http-diagnostics."
             exit 1
           fi
 
-          echo "Todas as suítes foram aprovadas."
+          echo ""
+          echo "Todas as suítes funcionais foram aprovadas."
+          echo "A evidência proposital também foi validada."
