@@ -1,0 +1,118 @@
+name: Automation Quality
+
+on:
+  push:
+    branches:
+      - main
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+concurrency:
+  group: automation-quality-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: API e Web BDD
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    env:
+      CI: true
+      BASE_URL: ${{ vars.BASE_URL }}
+      TEST_USER_PASSWORD: ${{ secrets.TEST_USER_PASSWORD }}
+
+    steps:
+      - name: Checkout do projeto
+        uses: actions/checkout@v6
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Instalar Chromium e dependências
+        run: npx playwright install --with-deps chromium
+
+      - name: Validar TypeScript
+        run: npm run typecheck
+
+      - name: Validar features e steps
+        run: npm run test:bdd:dry
+
+      - name: Executar testes de API
+        id: api-tests
+        continue-on-error: true
+        run: npm run test:api
+
+      - name: Executar testes Web BDD
+        id: bdd-tests
+        continue-on-error: true
+        run: npm run test:bdd
+
+      - name: Upload do relatório da API
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: playwright-api-report-${{ github.run_number }}
+          path: playwright-report/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload do relatório Cucumber
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: cucumber-report-${{ github.run_number }}
+          path: cucumber-report.html
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload das evidências
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: test-evidence-${{ github.run_number }}
+          path: |
+            test-results/
+            screenshots/
+            videos/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Resumo da execução
+        if: always()
+        shell: bash
+        run: |
+          echo "## Resultado da automação" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Suíte | Resultado |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          echo "| API | ${{ steps.api-tests.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+          echo "| Web BDD | ${{ steps.bdd-tests.outcome }} |" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validar resultado final
+        if: always()
+        shell: bash
+        run: |
+          echo "Resultado da API: ${{ steps.api-tests.outcome }}"
+          echo "Resultado do BDD: ${{ steps.bdd-tests.outcome }}"
+
+          if [ "${{ steps.api-tests.outcome }}" != "success" ] || \
+             [ "${{ steps.bdd-tests.outcome }}" != "success" ]; then
+            echo "Uma ou mais suítes terminaram com falha."
+            exit 1
+          fi
+
+          echo "Todas as suítes foram aprovadas."
