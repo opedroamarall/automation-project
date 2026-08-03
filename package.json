@@ -1,0 +1,41 @@
+{
+  "name": "automationexercise",
+  "version": "1.0.0",
+  "description": "Automação de testes Web BDD e API para Automation Exercise",
+  "main": "index.js",
+  "scripts": {
+    "test:api": "playwright test tests/api",
+    "test:bdd": "cucumber-js",
+    "test:bdd:dry": "cucumber-js --dry-run --format progress --format summary",
+    "test:bdd:smoke": "cucumber-js --tags \"@smoke\"",
+    "test:bdd:regression": "cucumber-js --tags \"@regression\"",
+    "test:bdd:evidence": "cucumber-js --tags \"@evidence\"",
+    "test:all": "node scripts/run-all-tests.cjs",
+    "report:api": "playwright show-report",
+    "report:bdd": "start cucumber-report.html",
+    "report:dashboard": "start reports/dashboard.html",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "playwright",
+    "cucumber",
+    "bdd",
+    "typescript",
+    "api-testing",
+    "e2e-testing"
+  ],
+  "author": "Pedro Amaral",
+  "license": "ISC",
+  "type": "commonjs",
+  "devDependencies": {
+    "@cucumber/cucumber": "^13.2.0",
+    "@playwright/test": "^1.62.1",
+    "@types/node": "^26.1.2",
+    "ts-node": "^10.9.2",
+    "typescript": "5.9.3",
+    "zod": "^4.4.3"
+  },
+  "dependencies": {
+    "dotenv": "^17.4.2"
+  }
+}
